@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Hardened-runtime entitlements for the Developer ID (notarized) build.
+  Used by scripts/sign-notarize-macos.sh. Not sandboxed (outside the App Store).
+
+  com.apple.security.cs.allow-jit
+    Required: CoreCLR's JIT maps MAP_JIT pages. Without it the runtime aborts at startup.
+    (.NET 7+ uses W^X, so allow-unsigned-executable-memory is NOT needed and is omitted.)
+
+  com.apple.security.automation.apple-events
+    LoginItemService / ExternalSetupLauncher drive System Events / Terminal via /usr/bin/osascript.
+    Under hardened runtime those Apple Events are blocked without this entitlement
+    (pair it with NSAppleEventsUsageDescription in Info.plist).
+
+  Deliberately omitted:
+    com.apple.security.cs.allow-unsigned-executable-memory - not needed on .NET 8 (W^X JIT).
+    com.apple.security.cs.disable-library-validation - every dylib we load ships inside the
+      bundle and is signed with the same Team ID, so library validation passes.
+-->
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.automation.apple-events</key>
+    <true/>
+</dict>
+</plist>
