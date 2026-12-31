@@ -5,7 +5,8 @@ REPO_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 RELEASES_DIR="$REPO_ROOT/Releases"
 APP_NAME="DeezFuelGauge"
 APP_BUNDLE_NAME="Deez Fuel Gauge.app"
-APP_PATH="$REPO_ROOT/$APP_BUNDLE_NAME"
+# APP_OUT_DIR lets release builds stage the bundle outside the tracked repo-root .app.
+APP_PATH="${APP_OUT_DIR:-$REPO_ROOT}/$APP_BUNDLE_NAME"
 INFO_PLIST="$REPO_ROOT/packaging/macos/Info.plist"
 PROJECT="$REPO_ROOT/DeezFuelGauge/DeezFuelGauge.csproj"
 ARM64_PUBLISH="$REPO_ROOT/.publish/osx-arm64"
@@ -52,7 +53,6 @@ dotnet_publish() {
     "$DOTNET" publish "$PROJECT" \
         -c Release \
         -r "$rid" \
-        --arch "$arch" \
         --self-contained true \
         -p:UseAppHost=true \
         -p:PublishSingleFile=true \
@@ -101,13 +101,30 @@ cp "$UNIVERSAL_HOST" "$APP_PATH/Contents/MacOS/$APP_NAME"
 chmod +x "$APP_PATH/Contents/MacOS/$APP_NAME"
 
 UNIVERSAL_LIB_DIR="$REPO_ROOT/.publish/universal"
-for lib in libAvaloniaNative.dylib libHarfBuzzSharp.dylib libSkiaSharp.dylib; do
+# Copy every published native library (libe_sqlite3 included: Microsoft.Data.Sqlite needs it at runtime).
+NATIVE_LIBS=()
+for required in libAvaloniaNative.dylib libHarfBuzzSharp.dylib libSkiaSharp.dylib libe_sqlite3.dylib; do
+    NATIVE_LIBS+=("$required")
+done
+for published in "$ARM64_PUBLISH"/*.dylib; do
+    name="$(basename "$published")"
+    case " ${NATIVE_LIBS[*]} " in
+        *" $name "*) ;;
+        *) NATIVE_LIBS+=("$name") ;;
+    esac
+done
+for lib in "${NATIVE_LIBS[@]}"; do
     if [[ ! -f "$ARM64_PUBLISH/$lib" || ! -f "$X64_PUBLISH/$lib" ]]; then
         echo "Published native library was not created: $lib" >&2
         exit 1
     fi
     if command -v lipo >/dev/null 2>&1; then
-        lipo -create "$ARM64_PUBLISH/$lib" "$X64_PUBLISH/$lib" -output "$UNIVERSAL_LIB_DIR/$lib"
+        # Avalonia/Skia/HarfBuzz ship fat dylibs in both RIDs; only merge thin ones (e.g. libe_sqlite3).
+        if [[ "$(lipo -archs "$ARM64_PUBLISH/$lib")" == *x86_64* && "$(lipo -archs "$ARM64_PUBLISH/$lib")" == *arm64* ]]; then
+            cp "$ARM64_PUBLISH/$lib" "$UNIVERSAL_LIB_DIR/$lib"
+        else
+            lipo -create "$ARM64_PUBLISH/$lib" "$X64_PUBLISH/$lib" -output "$UNIVERSAL_LIB_DIR/$lib"
+        fi
         cp "$UNIVERSAL_LIB_DIR/$lib" "$APP_PATH/Contents/MacOS/$lib"
     else
         case "$(uname -m)" in

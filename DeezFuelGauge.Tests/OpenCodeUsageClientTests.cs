@@ -6,6 +6,42 @@ namespace DeezFuelGauge.Tests;
 public sealed class OpenCodeUsageClientTests
 {
     [Fact]
+    public async Task FetchAsync_with_api_key_reads_go_usage_when_balance_endpoint_is_missing()
+    {
+        var handler = new RoutingHandler(request => request.RequestUri!.AbsolutePath switch
+        {
+            "/zen/v1/balance" => new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.NotFound),
+            "/zen/go/v1/usage" => new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new System.Net.Http.StringContent(
+                    """{"rolling5h":{"usagePercent":12,"resetInSec":3600},"weekly":{"usagePercent":40,"resetInSec":86400}}""")
+            },
+            _ => new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.NotFound)
+        });
+        using var client = new OpenCodeUsageClient(
+            new System.Net.Http.HttpClient(handler),
+            new OpenCodeAuthResolver(() => "fake-key", () => null, _ => null));
+        var settings = new DeezFuelGauge.Models.ProviderBillingSettings { ShowProLimits = true };
+
+        var snapshot = await client.FetchAsync(settings);
+
+        Assert.True(snapshot.IsAvailable);
+        Assert.True(snapshot.HasGoSubscription);
+        Assert.True(snapshot.GoRolling.IsAvailable);
+        Assert.Equal(12, snapshot.GoRolling.PercentUsed);
+        Assert.Equal(40, snapshot.GoWeekly.PercentUsed);
+        Assert.Null(snapshot.ZenBalanceUsd);
+    }
+
+    private sealed class RoutingHandler(Func<System.Net.Http.HttpRequestMessage, System.Net.Http.HttpResponseMessage> route)
+        : System.Net.Http.HttpMessageHandler
+    {
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(
+            System.Net.Http.HttpRequestMessage request,
+            CancellationToken cancellationToken) => Task.FromResult(route(request));
+    }
+
+    [Fact]
     public void ParseUsageWindow_reads_percent_and_reset()
     {
         const string html = """

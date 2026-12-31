@@ -6,6 +6,7 @@ namespace DeezFuelGauge.Services;
 public static class AntigravityTokenReader
 {
     private const string OAuthTokenKey = "antigravityUnifiedStateSync.oauthToken";
+    private const string TokenEntryKey = "oauthTokenInfoSentinelKey";
 
     public static AntigravityOAuthTokens Read()
     {
@@ -49,13 +50,48 @@ public static class AntigravityTokenReader
         if (string.IsNullOrWhiteSpace(envelopeValue))
             return new AntigravityOAuthTokens();
 
+        byte[] outer;
         try
         {
-            var outer = Convert.FromBase64String(envelopeValue.Trim());
-            var wrapper = ProtobufWireParser.ReadBytesField(outer, 1);
-            if (wrapper.IsEmpty)
-                return new AntigravityOAuthTokens();
+            outer = Convert.FromBase64String(envelopeValue.Trim());
+        }
+        catch
+        {
+            return new AntigravityOAuthTokens();
+        }
 
+        // The value is a repeated map entry (field 1 = { 1: key, 2: { 1: payload } }).
+        // Older builds stored only the token entry; current builds (2026) put an
+        // "authStateWithContextSentinelKey" JSON entry first, so pick the token entry by key
+        // and fall back to any entry whose payload decodes as a token.
+        var entries = ProtobufWireParser.ReadAllBytesFields(outer, 1);
+        foreach (var entry in entries)
+        {
+            if (string.Equals(ProtobufWireParser.ReadStringField(entry, 1), TokenEntryKey, StringComparison.Ordinal))
+            {
+                var tokens = ParseTokenEntry(entry);
+                if (HasAnyToken(tokens))
+                    return tokens;
+            }
+        }
+
+        foreach (var entry in entries)
+        {
+            var tokens = ParseTokenEntry(entry);
+            if (HasAnyToken(tokens))
+                return tokens;
+        }
+
+        return new AntigravityOAuthTokens();
+    }
+
+    private static bool HasAnyToken(AntigravityOAuthTokens tokens) =>
+        !string.IsNullOrWhiteSpace(tokens.AccessToken) || !string.IsNullOrWhiteSpace(tokens.RefreshToken);
+
+    private static AntigravityOAuthTokens ParseTokenEntry(byte[] wrapper)
+    {
+        try
+        {
             var payload = ProtobufWireParser.ReadBytesField(wrapper, 2);
             if (payload.IsEmpty)
                 return new AntigravityOAuthTokens();

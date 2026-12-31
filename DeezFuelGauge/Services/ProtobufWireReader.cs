@@ -103,6 +103,19 @@ internal static class ProtobufWireParser
         return ReadOnlySpan<byte>.Empty;
     }
 
+    internal static IReadOnlyList<byte[]> ReadAllBytesFields(ReadOnlySpan<byte> message, int targetField)
+    {
+        var results = new List<byte[]>();
+        var reader = new ProtobufWireReader(message);
+        while (reader.TryReadField(out var field))
+        {
+            if (field.FieldNumber == targetField && field.WireType == 2)
+                results.Add(field.BytesValue);
+        }
+
+        return results;
+    }
+
     internal static long? ReadVarintField(ReadOnlySpan<byte> message, int targetField)
     {
         var reader = new ProtobufWireReader(message);

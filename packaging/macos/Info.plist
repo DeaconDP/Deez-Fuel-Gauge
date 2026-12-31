@@ -24,6 +24,8 @@
     <true/>
     <key>LSUIElement</key>
     <true/>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Deez Fuel Gauge uses System Events to add or remove itself as a login item.</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
 </dict>

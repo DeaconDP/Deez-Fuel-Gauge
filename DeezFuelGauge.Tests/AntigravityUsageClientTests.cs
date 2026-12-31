@@ -96,6 +96,74 @@ public sealed class AntigravityUsageClientTests
     }
 
     [Fact]
+    public void ParseOAuthEnvelope_reads_legacy_single_entry()
+    {
+        var envelope = BuildEnvelope(TokenEntry("fake-access", "fake-refresh", 1_900_000_000));
+
+        var tokens = AntigravityTokenReader.ParseOAuthEnvelope(envelope);
+
+        Assert.Equal("fake-access", tokens.AccessToken);
+        Assert.Equal("fake-refresh", tokens.RefreshToken);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_900_000_000), tokens.ExpiresAt);
+    }
+
+    [Fact]
+    public void ParseOAuthEnvelope_skips_auth_state_entry_written_first_by_current_antigravity()
+    {
+        // Antigravity IDE (late 2026) stores a JSON "authStateWithContextSentinelKey" entry
+        // before the token entry in the same repeated field.
+        var authState = MapEntry("authStateWithContextSentinelKey", System.Text.Encoding.UTF8.GetBytes("{\"state\":\"x\"}"));
+        var envelope = BuildEnvelope(authState, TokenEntry("fake-access", "fake-refresh", 1_900_000_000));
+
+        var tokens = AntigravityTokenReader.ParseOAuthEnvelope(envelope);
+
+        Assert.Equal("fake-access", tokens.AccessToken);
+        Assert.Equal("fake-refresh", tokens.RefreshToken);
+        Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1_900_000_000), tokens.ExpiresAt);
+    }
+
+    private static byte[] TokenEntry(string access, string refresh, long expirySeconds)
+    {
+        var timestamp = Concat([0x08], Varint((ulong)expirySeconds));
+        var tokenInfo = Concat(
+            LengthDelimited(1, System.Text.Encoding.UTF8.GetBytes(access)),
+            LengthDelimited(2, System.Text.Encoding.UTF8.GetBytes("Bearer")),
+            LengthDelimited(3, System.Text.Encoding.UTF8.GetBytes(refresh)),
+            LengthDelimited(4, timestamp));
+        return MapEntry(
+            "oauthTokenInfoSentinelKey",
+            System.Text.Encoding.UTF8.GetBytes(Convert.ToBase64String(tokenInfo)));
+    }
+
+    private static byte[] MapEntry(string key, byte[] innerPayload) =>
+        Concat(
+            LengthDelimited(1, System.Text.Encoding.UTF8.GetBytes(key)),
+            LengthDelimited(2, LengthDelimited(1, innerPayload)));
+
+    private static string BuildEnvelope(params byte[][] entries) =>
+        Convert.ToBase64String(Concat(entries.Select(e => LengthDelimited(1, e)).ToArray()));
+
+    private static byte[] LengthDelimited(int field, byte[] value) =>
+        Concat(Varint((ulong)((field << 3) | 2)), Varint((ulong)value.Length), value);
+
+    private static byte[] Varint(ulong value)
+    {
+        var bytes = new List<byte>();
+        do
+        {
+            var b = (byte)(value & 0x7F);
+            value >>= 7;
+            if (value != 0)
+                b |= 0x80;
+            bytes.Add(b);
+        } while (value != 0);
+
+        return bytes.ToArray();
+    }
+
+    private static byte[] Concat(params byte[][] parts) => parts.SelectMany(p => p).ToArray();
+
+    [Fact]
     public void ParseUserQuota_maps_per_model_buckets_to_gemini_group()
     {
         var sessionResetAt = DateTimeOffset.UtcNow.AddHours(3).ToString("yyyy-MM-ddTHH:mm:ssZ");

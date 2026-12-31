@@ -299,16 +299,26 @@ public sealed class OpenCodeUsageClient : IDisposable
         using var zenRequest = new HttpRequestMessage(HttpMethod.Get, $"{BaseUrl}/zen/v1/balance");
         zenRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 
-        using var zenResponse = await _http.SendAsync(zenRequest, cancellationToken);
-        if (!zenResponse.IsSuccessStatusCode)
-            return null;
-
-        await using var zenStream = await zenResponse.Content.ReadAsStreamAsync(cancellationToken);
-        using var zenDoc = await JsonDocument.ParseAsync(zenStream, cancellationToken: cancellationToken);
-
+        // /zen/v1/balance is not a published endpoint (404 as of 2026-12; anomalyco/opencode#10448),
+        // so a failed balance call must not stop the Go usage lookup below.
         decimal? balance = null;
-        if (zenDoc.RootElement.TryGetProperty("balance", out var balanceEl) && balanceEl.ValueKind == JsonValueKind.Number)
-            balance = balanceEl.GetDecimal();
+        using (var zenResponse = await _http.SendAsync(zenRequest, cancellationToken))
+        {
+            if (zenResponse.IsSuccessStatusCode)
+            {
+                try
+                {
+                    await using var zenStream = await zenResponse.Content.ReadAsStreamAsync(cancellationToken);
+                    using var zenDoc = await JsonDocument.ParseAsync(zenStream, cancellationToken: cancellationToken);
+                    if (zenDoc.RootElement.TryGetProperty("balance", out var balanceEl)
+                        && balanceEl.ValueKind == JsonValueKind.Number)
+                        balance = balanceEl.GetDecimal();
+                }
+                catch (JsonException)
+                {
+                }
+            }
+        }
 
         using var goRequest = new HttpRequestMessage(HttpMethod.Get, $"{BaseUrl}/zen/go/v1/usage");
         goRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
